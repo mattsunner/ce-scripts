@@ -1,0 +1,47 @@
+{
+    "properties": {
+      "displayName": "Deny Resources Missing Required Tags",
+      "policyType": "Custom",
+      "mode": "All",
+      "description": "Blocks creation or update of resources and resource groups that are missing one or more required tags (Application, Owner, Cost Center, Environment, Tier, BusinessUnit, DepartmentName, SupportEmail).",
+      "metadata": {
+        "version": "1.0.0",
+        "category": "Tags"
+      },
+      "parameters": {
+        "requiredTags": {
+          "type": "Array",
+          "metadata": {
+            "displayName": "Required Tags",
+            "description": "List of required tag keys that must be present on all resources and resource groups."
+          },
+          "defaultValue": ["Application", "Owner", "Cost Center", "Environment", "Tier", "BusinessUnit", "DepartmentName", "SupportEmail"]
+        },
+        "effect": {
+          "type": "String",
+          "metadata": {
+            "displayName": "Effect",
+            "description": "Set to 'Deny' to block non-compliant deployments, or 'Audit' to report without blocking."
+          },
+          "allowedValues": ["Deny", "Audit", "Disabled"],
+          "defaultValue": "Deny"
+        }
+      },
+      "policyRule": {
+        "if": {
+          "count": {
+            "value": "[parameters('requiredTags')]",
+            "name": "tagName",
+            "where": {
+              "field": "[concat('tags[', current('tagName'), ']')]",
+              "exists": "false"
+            }
+          },
+          "greater": 0
+        },
+        "then": {
+          "effect": "[parameters('effect')]"
+        }
+      }
+    }
+  }

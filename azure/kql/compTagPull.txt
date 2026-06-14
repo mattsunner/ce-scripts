@@ -1,0 +1,12 @@
+// Complete Resource Inventory by Application Tag 
+// 
+// TODO: Review and update the logic to show all resources with a filter for a specific application tag.
+//
+// Author: Matthew Sunner, 2025
+resources
+| join kind=leftouter (resourcecontainers | where type == "microsoft.resources/subscriptions/resourcegroups"
+| extend tagsLowerCase = todynamic(tolower(tostring(tags)))
+| where tagsLowerCase.application == "yourApplicationTag"
+| project subscriptionId, resourceGroupName = name, application = tagsLowerCase.application) on subscriptionId
+| project application, resourceGroupName, type, name
+| order by application, resourceGroupName, type

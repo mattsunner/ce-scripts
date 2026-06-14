@@ -1,0 +1,12 @@
+resourcecontainers
+| where type == 'microsoft.resources/subscriptions/resourcegroups'
+| extend tagsLowerCase = todynamic(tolowe(tostring(tags))))
+| join kind=inner (
+	resourcecontainers
+	| where type == 'microsoft.resources/subscriptions'
+	| project subscriptionId, subcriptionName = name
+) on subscriptionId
+| where (not (tagsLowerCase.costcenterbus matches regex @"^[A-Za-z]{3}\d{2}$"")) or tagsLowerCase.costcenterbus == ''
+or tagsLoerCase.supportdistlist == ''
+or tagsLowerCase.application == ''
+| project name, subscriptionId, subcriptionName, tagsLowerCase.costcenterbus, tagsLowerCase.supportdistlist, tagsLowerCase.application

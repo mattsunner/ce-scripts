@@ -2,10 +2,10 @@
     "properties": {
       "displayName": "Audit Resources for Required Tags",
       "policyType": "Custom",
-      "mode": "Indexed",
-      "description": "Checks that all resources have the required tags: Application, Owner, and Cost Center. If any tag is missing, the resource is marked as non-compliant.",
+      "mode": "All",
+      "description": "Checks that all resources and resource groups have the required tags (Application, Owner, Cost Center, Environment, Tier, BusinessUnit, DepartmentName, SupportEmail). If any tag is missing, the resource is marked as non-compliant.",
       "metadata": {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "category": "Tags"
       },
       "parameters": {
@@ -13,47 +13,22 @@
           "type": "Array",
           "metadata": {
             "displayName": "Required Tags",
-            "description": "List of required tags that must be applied to all resources."
+            "description": "List of required tag keys that must be present on all resources and resource groups."
           },
           "defaultValue": ["Application", "Owner", "Cost Center", "Environment", "Tier", "BusinessUnit", "DepartmentName", "SupportEmail"]
         }
       },
       "policyRule": {
         "if": {
-          "anyOf": [
-            {
-              "field": "[concat('tags[', parameters('requiredTags')[0], ']')]",
-              "exists": "false"
-            },
-            {
-              "field": "[concat('tags[', parameters('requiredTags')[1], ']')]",
-              "exists": "false"
-            },
-            {
-              "field": "[concat('tags[', parameters('requiredTags')[2], ']')]",
-              "exists": "false"
-            },
-            {
-              "field": "[concat('tags[', parameters('requiredTags')[3], ']')]",
-              "exists": "false"
-            },
-            {
-              "field": "[concat('tags[', parameters('requiredTags')[4], ']')]",
-              "exists": "false"
-            },
-            {
-              "field": "[concat('tags[', parameters('requiredTags')[5], ']')]",
-              "exists": "false"
-            },
-            {
-              "field": "[concat('tags[', parameters('requiredTags')[6], ']')]",
-              "exists": "false"
-            },
-            {
-              "field": "[concat('tags[', parameters('requiredTags')[7], ']')]",
+          "count": {
+            "value": "[parameters('requiredTags')]",
+            "name": "tagName",
+            "where": {
+              "field": "[concat('tags[', current('tagName'), ']')]",
               "exists": "false"
             }
-          ]
+          },
+          "greater": 0
         },
         "then": {
           "effect": "audit"
@@ -61,4 +36,3 @@
       }
     }
   }
-  

@@ -1,25 +1,25 @@
 <#
 .SYNOPSIS
-  Safely add/merge a single tag to multiple resource groups across subscriptions.
+  Safely add/merge tags to multiple resource groups across subscriptions, with
+  per-row tag key and value sourced from the CSV.
 
 .PARAMETER inputCsv
-  Path to CSV with SubscriptionId,ResourceGroupName.
-
-.PARAMETER tagKey
-  Tag name.
-
-.PARAMETER tagValue
-  Tag value.
+  Path to CSV with columns: SubscriptionId, ResourceGroupName, TagKey, TagValue.
+  Each row may specify a different tag key/value, enabling bulk updates with
+  varied tags in a single invocation.
 
 .EXAMPLE
-  .\updateTags.ps1 -inputCsv .\rg-list.csv -tagKey Environment -tagValue Prod -WhatIf
+  .\updateTags.ps1 -inputCsv .\rg-list.csv -WhatIf
+
+  CSV format:
+    SubscriptionId,ResourceGroupName,TagKey,TagValue
+    xxxxxxxx-...,rg-prod-east,Environment,Prod
+    xxxxxxxx-...,rg-dev-west,CostCenter,Engineering
 
 #>
 [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='Medium')]
 Param (
-  [Parameter(Mandatory)][ValidateNotNullOrEmpty()][ValidateScript({ Test-Path $_ })][string]$inputCsv,
-  [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$tagKey,
-  [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$tagValue
+  [Parameter(Mandatory)][ValidateNotNullOrEmpty()][ValidateScript({ Test-Path $_ })][string]$inputCsv
 )
 
 Import-Module Az.Resources -ErrorAction Stop
@@ -48,13 +48,24 @@ foreach ($batch in $csv | Group-Object SubscriptionId) {
   }
 
   foreach ($row in $batch.Group) {
-    $rg = $row.ResourceGroupName
-    $resId = "/subscriptions/$sub/resourceGroups/$rg"
-    $record = [PSCustomObject]@{
-      Subscription = $sub
+    $rg       = $row.ResourceGroupName
+    $tagKey   = $row.TagKey
+    $tagValue = $row.TagValue
+    $resId    = "/subscriptions/$sub/resourceGroups/$rg"
+    $record   = [PSCustomObject]@{
+      Subscription  = $sub
       ResourceGroup = $rg
-      Status    = $null
-      Message   = $null
+      TagKey        = $tagKey
+      TagValue      = $tagValue
+      Status        = $null
+      Message       = $null
+    }
+
+    if ([string]::IsNullOrWhiteSpace($tagKey) -or [string]::IsNullOrWhiteSpace($tagValue)) {
+      $record.Status  = 'Skipped'
+      $record.Message = "Missing TagKey or TagValue in CSV row."
+      $results += $record
+      continue
     }
 
     if ($PSCmdlet.ShouldProcess($resId, "Merge tag $tagKey=$tagValue")) {
