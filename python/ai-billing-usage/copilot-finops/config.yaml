@@ -1,0 +1,88 @@
+# Copilot FinOps report configuration.
+# Every key here has a default in finops/config.py. Keys left out of
+# this file fall back to those defaults.
+
+# Rows dated before this are excluded by the date guard and counted in Data_Quality.
+data_start_date: "2026-06-01"
+
+# Directory that holds one sub-directory per run date.
+output_dir: "output"
+
+forecast:
+  # Percentile of each user's daily net cost that defines the standard-usage cap.
+  percentile: 0.85
+  # Number of most recent complete months used for caps and fitting.
+  # null means all complete months available.
+  lookback_months: null
+  # Users with fewer active days than this in the lookback are not capped.
+  min_active_days: 5
+  # Number of calendar months forecast after the last complete month.
+  horizon_months: 3
+  # Complete months required to fit a linear trend. Fewer uses a flat average run rate.
+  min_months_for_trend: 3
+  # Upper band ratio basis. "baseline" uses spike / baseline (reproduces history).
+  # "total" uses spike / (baseline + spike).
+  spike_ratio_basis: "baseline"
+  # MAPE used for the lower band is capped at this value so the band stays >= 0.
+  mape_cap: 1.0
+
+showback:
+  # Number of users listed in the Users table, ranked by net cost over the window.
+  top_n_users: 25
+
+pdf:
+  # Most recent months shown in the PDF charts and tables. The workbook keeps every month.
+  max_months: 12
+
+concentration:
+  # Share of active users counted as "top users" for spend concentration.
+  top_user_share: 0.10
+  # Number of repositories counted for repository concentration.
+  top_repos: 5
+
+unit_economics:
+  # Model substitution savings. Map a model to the cheaper model that could do
+  # the same work, for example
+  #   "claude-opus-5-5": "claude-sonnet-5-5"
+  # Empty means every model is compared with the cheapest model in the data by
+  # net cost per 1M tokens, which is an illustrative upper bound.
+  substitutions: {}
+  # Shares of each model's tokens assumed to move to its target model.
+  shift_shares: [0.10, 0.25, 0.50]
+
+metrics:
+  rate_efficiency:
+    numerator: "net_amount"
+    denominator: "gross_amount"
+    description: >-
+      rate_efficiency = net_amount / gross_amount, the share of list price actually
+      paid. Null when gross_amount is 0. Group values are weighted:
+      sum(net_amount) / sum(gross_amount).
+  overage_exposure:
+    # chronological: rows are consumed in date order and only credits past the
+    # quota count as overage (the crossing row is prorated).
+    # proportional: the user-month overage share is spread across all rows.
+    method: "chronological"
+    quota_column: "total_monthly_quota"
+    # How to collapse total_monthly_quota to one value per user per month.
+    quota_aggregation: "max"
+    description: >-
+      overage_exposure = net cost of usage beyond the included monthly allotment
+      (total_monthly_quota, in AI credits), per user per month. Credits past the
+      quota are found in date order and the crossing row is prorated. Rows with
+      no quota value carry no overage exposure.
+
+tokenomics:
+  # Token columns summed for the headline cost per 1M tokens.
+  cost_per_million_token_columns:
+    [input, output, cache_read, cache_write, image_input, image_output]
+
+labels:
+  unallocated: "Unallocated"
+  blank: "(none)"
+  unknown_user: "(unknown)"
+
+# Optional readable workload labels for app_client_id values, for example
+#   "Iv1.abc123": "IDE chat"
+# Unlisted IDs are shown as their raw value.
+app_client_labels: {}
