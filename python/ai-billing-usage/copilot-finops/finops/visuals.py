@@ -24,7 +24,7 @@ from matplotlib.ticker import FuncFormatter, PercentFormatter  # noqa: E402
 
 from .assumptions import ASSUMPTIONS, P85_INTERPRETATION  # noqa: E402
 from .normalize import safe_div  # noqa: E402
-from .readout import ReportInputs, fmt_pct, fmt_usd, method_sentences  # noqa: E402
+from .readout import ReportInputs, fmt_pct, fmt_usd, method_sentences, model_sentence  # noqa: E402
 from .unit_economics import (  # noqa: E402
     DRIVER_COLS, DRIVER_LABELS, DRIVER_METHOD, NO_QUOTA_COL, QUOTA_BANDS, USERS_COL,
 )
@@ -47,7 +47,6 @@ CATEGORIES: list[tuple[str, str, str]] = [
     ("User", "username", "Users"),
     ("Model", "model", "Models"),
     ("SKU", "sku", "Models"),
-    ("Product", "product", "Models"),
     ("Repository", "repository", "Repos_Clients"),
     ("Workload (app_client_id)", "workload", "Repos_Clients"),
 ]
@@ -255,10 +254,11 @@ def page_summary(pdf: Pdf, h: dict[str, Any]) -> None:
                    "Usage cost only (net_amount); seat and license cost is not included.")
     y = 0.86
 
-    def line(text: str, size: float = 9.5, bold: bool = False, color: str = TEXT, width: int = 150) -> None:
+    def line(text: str, size: float = 9.5, bold: bool = False, color: str = TEXT, width: int = 150,
+             x: float = 0.04) -> None:
         nonlocal y
         for ln in _wrap_lines(text, width):
-            fig.text(0.04, y, ln, fontsize=size, weight="bold" if bold else "normal", color=color, va="top")
+            fig.text(x, y, ln, fontsize=size, weight="bold" if bold else "normal", color=color, va="top")
             y -= 0.022 if size < 11 else 0.03
 
     line("Total spend", 12, True)
@@ -270,6 +270,13 @@ def page_summary(pdf: Pdf, h: dict[str, Any]) -> None:
         line(f"Latest complete month {h['latest_month']}: {fmt_usd(h['latest_net'])}{mom}")
     if h["partial_months"]:
         line(f"Partial month(s) not counted as complete: {', '.join(h['partial_months'])}")
+    cur, comp = h["top_model_current"], h["top_model_complete"]
+    if cur is not None:
+        when = "month to date" if h["top_model_current_is_partial"] else "latest month"
+        line(f"Most used model, {when} ({cur['month']}): "
+             f"{model_sentence(cur, h['top_model_current_is_partial'])}.")
+    if comp is not None and (cur is None or comp["month"] != cur["month"]):
+        line(f"Most used model, latest complete month ({comp['month']}): {model_sentence(comp)}.")
     y -= 0.01
     line("Unit economics", 12, True)
     line(h["driver_sentence"])
@@ -299,6 +306,7 @@ def page_summary(pdf: Pdf, h: dict[str, Any]) -> None:
         t.loc[len(t)] = ["3-month total", fmt_usd(fr.org["lower_band"].sum()),
                          fmt_usd(fr.org["baseline_forecast"].sum()), fmt_usd(fr.org["upper_band"].sum()), ""]
         y = _draw_table(fig, 0.04, y, 0.6, t, row_h=0.03, font=8.5, first_col_width=0.2, bold_last=True) - 0.03
+    y_right = y
     line("Top 5 Directors by spend", 12, True)
     td = h["top5_directors"]
     t = pd.DataFrame({"Director": td["director"].map(_truncate), "Net spend": td["net_cost"].map(fmt_usd),
@@ -308,9 +316,13 @@ def page_summary(pdf: Pdf, h: dict[str, Any]) -> None:
     line(f"{fmt_usd(h['unallocated_net'])} ({fmt_pct(h['unallocated_share'])} of net spend) has Director Unallocated, "
          f"across {h['unallocated_users']} user(s) and {h['unallocated_cost_centers']} cost center(s). "
          "See the Data_Quality sheet for the lists.")
-    y -= 0.01
-    line("Standard usage interpretation", 12, True)
-    line(P85_INTERPRETATION, color=TEXT_2)
+    if h["unallocated_month"]:
+        line(f"In the latest complete month ({h['unallocated_month']}): {fmt_usd(h['unallocated_month_net'])} "
+             f"({fmt_pct(h['unallocated_month_share'])} of that month's net spend).")
+    # Right-hand column beside the Top 5 Directors table, so the page does not run into the footer.
+    y = y_right
+    line("Standard usage interpretation", 12, True, x=0.55)
+    line(P85_INTERPRETATION, color=TEXT_2, width=72, x=0.55)
     pdf.save(fig)
 
 
@@ -656,6 +668,64 @@ def page_category(pdf: Pdf, title: str, key: str, sheet: str, months: list[str],
     pdf.save(fig)
 
 
+def _mom_label(month: str, total: float, prior: float | None, partial: set[str]) -> str:
+    """Second label line over a product bar: MoM percent, MTD for a partial month, blank without a prior month."""
+    if month in partial:
+        return "MTD"
+    if prior is None:
+        return ""
+    if prior == 0:
+        return "new" if total else ""
+    return f"{(total - prior) / prior:+.1%}"
+
+
+def page_product_mom(pdf: Pdf, months: list[str], partial: set[str]) -> None:
+    """Month-over-month net spend by product, stacked, with the MoM change over each bar."""
+    usage = pdf.inp.usage
+    piv = _top_pivot(usage, "product", months)
+    n_members = usage["product"].nunique()
+    shown = f"top {TOP_K} plus Other" if n_members > TOP_K + 1 else f"all {n_members}"
+    # Prior month totals come from the full data, so the first month shown still gets a MoM change.
+    all_totals = usage.groupby("month")["net_amount"].sum()
+    totals = piv.sum(axis=0)
+    priors: list[float | None] = []
+    for m in months:
+        prev = (pd.Period(m, "M") - 1).strftime("%Y-%m")
+        priors.append(float(all_totals[prev]) if prev in all_totals.index else None)
+    note = (" The partial month is shown lighter and labelled MTD (month to date); it is not compared."
+            if partial & set(months) else "")
+    fig = pdf.page("Month-over-month net spend by product",
+                   f"{n_members} product(s); showing {shown}. Each bar is the month's total net spend, stacked by "
+                   f"product, with the change from the prior month above it.{note} Full detail on the Models sheet.")
+    ax = fig.add_axes([0.07, 0.47, 0.68, 0.38])
+    _style_axes(ax)
+    _stacked_bars(ax, piv, partial, _short_usd, label_totals=False)
+    for xi, (m, tot, prior) in enumerate(zip(months, totals, priors)):
+        mom = _mom_label(m, float(tot), prior, partial)
+        ax.annotate(_short_usd(float(tot)) + (f"\n{mom}" if mom else ""), (xi, float(tot)),
+                    textcoords="offset points", xytext=(0, 3), ha="center", va="bottom", fontsize=8, color=TEXT)
+    ax.set_ylim(0, max(float(totals.max()) * 1.22, 1e-9))
+    ax.yaxis.set_major_formatter(FuncFormatter(_usd_tick))
+    _legend_right(ax)
+
+    t = _money_table(piv, "Product")
+    mom_usd, mom_pct = [], []
+    for m, tot, prior in zip(months, totals, priors):
+        if m in partial:
+            mom_usd.append("MTD")
+            mom_pct.append("MTD")
+        elif prior is None:
+            mom_usd.append("")
+            mom_pct.append("")
+        else:
+            mom_usd.append(fmt_usd(float(tot) - prior))
+            mom_pct.append(fmt_pct((float(tot) - prior) / prior, signed=True) if prior else "")
+    t.loc[len(t)] = ["MoM change (USD)", *mom_usd, ""]
+    t.loc[len(t)] = ["MoM change (%)", *mom_pct, ""]
+    _draw_table(fig, 0.04, 0.39, 0.92, t)
+    pdf.save(fig)
+
+
 def page_tokens(pdf: Pdf, months: list[str], partial: set[str]) -> None:
     inp = pdf.inp
     tk = inp.tokenomics["tokenomics_model_month"]
@@ -807,6 +877,7 @@ def _write_pages(path: Path, inp: ReportInputs, h: dict[str, Any], months: list[
     method += [("This run" if i == 0 else "", s) for i, s in enumerate(method_sentences(inp.forecast))]
     pages: list[tuple[str, Callable[..., None], tuple[Any, ...]]] = [
         ("Summary", page_summary, (h,)),
+        ("Month-over-month net spend by product", page_product_mom, (months, partial)),
         ("Monthly net spend and forecast", page_org_forecast, ()),
         ("Forecast by Director", page_director_forecast, ()),
         ("What drove the change in net spend", page_spend_drivers, (h, months)),

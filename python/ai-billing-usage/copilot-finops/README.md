@@ -143,19 +143,20 @@ Two files are written to `./output/<run_date>/`, where run_date is the date the 
 
 PDF pages:
 
-1. Summary: total spend, month-over-month change, unit economics headlines, 3-month forecast with bands, top 5 Directors, unallocated spend, and the standard usage interpretation.
-2. Monthly net spend with the standard baseline, forecast and bands, plus the monthly figures.
-3. Forecast by Director (stacked baseline with the org band) and its table.
-4. What drove the change in net spend: a waterfall for the latest complete month (active users, usage volume per user, model mix, rate per credit) and the split for every month.
-5. Spend drivers by Director for the latest complete month.
-6. Net cost per active user: median, P75, P90 and mean by month.
-7. Included credit (quota) utilization: users by share of quota used, unused included credits and their value, credits over quota.
-8. Model substitution savings: monthly savings by model at each shift share, with the annualized total.
-9. One page per category with net spend by month as stacked bars and the same figures in a table: Director, Department, Cost center, User, Model, SKU, Product, Repository, Workload (app_client_id).
-10. Tokenomics: cost per 1M tokens by model, token volume by type, and cache hit ratio by model, all by month.
-11. Spend concentration by month (top users share, top repositories share).
-12. Data quality checks and rows by month.
-13. Forecast method for this run, and the assumptions.
+1. Summary: total spend, month-over-month change, most used model (month to date and latest complete month, by AI credits), unit economics headlines, 3-month forecast with bands, top 5 Directors, unallocated spend (window and latest complete month), and the standard usage interpretation.
+2. Month-over-month net spend by product: stacked bars by product with each month's total and change from the prior month above the bar (the partial month is lighter and labelled MTD), and a table with the MoM change in dollars and percent.
+3. Monthly net spend with the standard baseline, forecast and bands, plus the monthly figures.
+4. Forecast by Director (stacked baseline with the org band) and its table.
+5. What drove the change in net spend: a waterfall for the latest complete month (active users, usage volume per user, model mix, rate per credit) and the split for every month.
+6. Spend drivers by Director for the latest complete month.
+7. Net cost per active user: median, P75, P90 and mean by month.
+8. Included credit (quota) utilization: users by share of quota used, unused included credits and their value, credits over quota.
+9. Model substitution savings: monthly savings by model at each shift share, with the annualized total.
+10. One page per category with net spend by month as stacked bars and the same figures in a table: Director, Department, Cost center, User, Model, SKU, Repository, Workload (app_client_id). Product is on page 2.
+11. Tokenomics: cost per 1M tokens by model, token volume by type, and cache hit ratio by model, all by month.
+12. Spend concentration by month (top users share, top repositories share).
+13. Data quality checks and rows by month.
+14. Forecast method for this run, and the assumptions.
 
 The Data_Quality sheet ends with the data source tables: the source used (api
 or csv), report types, export ids and created_at; rows per source; rows with a

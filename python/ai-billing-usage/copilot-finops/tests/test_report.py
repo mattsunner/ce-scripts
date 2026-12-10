@@ -75,8 +75,12 @@ def test_pdf_text(tmp_path, monkeypatch):
         assert f"Net spend by {title} by month" in text
     assert "Data quality" in text and "Assumptions" in text
     for title in ("What drove the change in net spend", "Spend drivers by Director",
-                  "Net cost per active user", "Included credit (quota) utilization", "Model substitution savings"):
+                  "Net cost per active user", "Included credit (quota) utilization", "Model substitution savings",
+                  "Month-over-month net spend by product"):
         assert title in text
+    assert "Most used model, month to date (2026-09)" in text
+    assert "Most used model, latest complete month (2026-08)" in text
+    assert "In the latest complete month (2026-08)" in text
 
 
 def test_pdf_has_monthly_values_per_category(tmp_path):
@@ -172,3 +176,66 @@ def test_failed_run_leaves_no_partial_files(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         run_pipeline(CsvSource(csv), load_config(), date(2026, 8, 20), tmp_path / "out")
     assert list((tmp_path / "out").iterdir()) == []
+
+
+def _multi_product_csv(path: Path) -> Path:
+    """Synthetic Copilot usage plus Actions rows with no model, as the detailed API export returns."""
+    csv = write_usage_csv(path, start="2026-06-01", end="2026-09-20", n_users=10, seed=5)
+    df = pd.read_csv(csv)
+    extra = df.sample(frac=0.2, random_state=1).copy()
+    extra["product"], extra["sku"], extra["model"] = "actions", "actions_linux", ""
+    extra["net_amount"] = extra["net_amount"].abs() * 0.3
+    extra["gross_amount"] = extra["net_amount"]
+    pd.concat([df, extra]).to_csv(path, index=False)
+    return path
+
+
+def test_most_used_model_and_monthly_unallocated(tmp_path):
+    from finops.readout import model_headline, unallocated_monthly_headline
+
+    csv = _multi_product_csv(tmp_path / "u.csv")
+    res = run_pipeline(CsvSource(csv), load_config(), date(2026, 9, 20), None)
+    df = res.normalized.df
+    cfg = load_config()
+    ai = df[df["model"] != cfg["labels"]["blank"]]
+
+    class Inp:
+        showback = res.showback
+
+    Inp.cfg = cfg
+    m = model_headline(Inp)
+    for key, month in (("top_model_current", "2026-09"), ("top_model_complete", "2026-08")):
+        rows = ai[ai["month"] == month].groupby("model")[["quantity", "net_amount"]].sum()
+        top = rows["quantity"].idxmax()
+        assert m[key]["month"] == month
+        assert m[key]["model"] == top
+        assert m[key]["net"] == pytest.approx(rows.loc[top, "net_amount"])
+        assert m[key]["credit_share"] == pytest.approx(rows.loc[top, "quantity"] / rows["quantity"].sum())
+    assert m["top_model_current_is_partial"] is True
+
+    u = unallocated_monthly_headline(Inp, "2026-08")
+    aug = df[df["month"] == "2026-08"]
+    expect = aug.loc[aug["director"] == cfg["labels"]["unallocated"], "net_amount"].sum()
+    assert u["unallocated_month_net"] == pytest.approx(expect)
+    assert u["unallocated_month_share"] == pytest.approx(expect / aug["net_amount"].sum())
+    assert unallocated_monthly_headline(Inp, None)["unallocated_month"] is None
+
+
+def test_summary_sheet_has_model_and_monthly_unallocated_rows(tmp_path):
+    csv = _multi_product_csv(tmp_path / "u.csv")
+    res = run_pipeline(CsvSource(csv), load_config(), date(2026, 9, 20), tmp_path / "out")
+    summary = pd.read_excel(res.paths["xlsx"], sheet_name="Summary", header=None)
+    labels = summary[0].astype(str).tolist()
+    assert "Most used model, month to date (2026-09)" in labels
+    assert "Most used model, latest complete month (2026-08)" in labels
+    assert "Unallocated net spend, latest complete month (2026-08)" in labels
+
+
+def test_product_mom_labels():
+    from finops.visuals import _mom_label
+
+    assert _mom_label("2026-08", 110.0, 100.0, set()) == "+10.0%"
+    assert _mom_label("2026-08", 90.0, 100.0, set()) == "-10.0%"
+    assert _mom_label("2026-09", 50.0, 100.0, {"2026-09"}) == "MTD"
+    assert _mom_label("2026-06", 50.0, None, set()) == ""
+    assert _mom_label("2026-07", 50.0, 0.0, set()) == "new"

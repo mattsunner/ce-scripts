@@ -76,8 +76,67 @@ def headline(inp: ReportInputs) -> dict[str, Any]:
         "unallocated_users": int(usage.loc[un_mask, "username"].nunique()),
         "unallocated_cost_centers": int(usage.loc[un_mask, "cost_center_name"].nunique()),
         "partial_months": list(org.loc[~org["complete_month"], "month"]),
+        **model_headline(inp),
+        **unallocated_monthly_headline(inp, latest["month"] if latest is not None else None),
         **unit_headline(inp),
     }
+
+
+def _top_model(by_model: pd.DataFrame, month: str | None, blank: str) -> dict[str, Any] | None:
+    """Model with the most AI credits in month, ignoring rows with no model (seats and other SKUs)."""
+    if month is None:
+        return None
+    rows = by_model[(by_model["month"] == month) & (by_model["model"] != blank) & (by_model["credits"] > 0)]
+    if rows.empty:
+        return None
+    top = rows.sort_values(["credits", "net_cost"], ascending=False).iloc[0]
+    month_credits = float(rows["credits"].sum())
+    return {
+        "month": month,
+        "model": str(top["model"]),
+        "credits": float(top["credits"]),
+        "net": float(top["net_cost"]),
+        "credit_share": float(top["credits"]) / month_credits if month_credits else np.nan,
+    }
+
+
+def model_headline(inp: ReportInputs) -> dict[str, Any]:
+    """Most used model (by AI credits) for the latest month in the data and the latest complete month.
+
+    The latest month in the data is month to date when it is a partial month.
+    """
+    by_model = inp.showback["by_model"]
+    blank = inp.cfg["labels"]["blank"]
+    months = sorted(by_model["month"].unique())
+    complete = sorted(by_model.loc[by_model["complete_month"], "month"].unique())
+    current = months[-1] if months else None
+    return {
+        "top_model_current": _top_model(by_model, current, blank),
+        "top_model_current_is_partial": bool(current is not None and current not in complete),
+        "top_model_complete": _top_model(by_model, complete[-1] if complete else None, blank),
+    }
+
+
+def unallocated_monthly_headline(inp: ReportInputs, month: str | None) -> dict[str, Any]:
+    """Net spend with Director Unallocated in the latest complete month."""
+    if month is None:
+        return {"unallocated_month": None, "unallocated_month_net": None, "unallocated_month_share": None}
+    sd = inp.showback["showback_director"]
+    unalloc = inp.cfg["labels"]["unallocated"]
+    month_rows = sd[sd["month"] == month]
+    net = float(month_rows.loc[month_rows["director"] == unalloc, "net_cost"].sum())
+    total = float(month_rows["net_cost"].sum())
+    return {"unallocated_month": month, "unallocated_month_net": net,
+            "unallocated_month_share": net / total if total else np.nan}
+
+
+def model_sentence(m: dict[str, Any] | None, partial: bool = False) -> str:
+    """One line for a most used model entry, for example 'Model X: $2,400.00 net, 12,000 credits (41.0% of credits)'."""
+    if m is None:
+        return "n/a"
+    to_date = " to date" if partial else ""
+    return (f"{m['model']}: {fmt_usd(m['net'])} net{to_date}, {m['credits']:,.0f} credits "
+            f"({fmt_pct(m['credit_share'])} of AI credits)")
 
 
 def _latest_complete(df: pd.DataFrame) -> pd.Series | None:
@@ -158,6 +217,11 @@ def method_sentences(fr: ForecastResult) -> list[str]:
     return s
 
 
+def _top_model_label(m: dict[str, Any] | None, partial: bool) -> str:
+    month = m["month"] if m else "n/a"
+    return f"Most used model, month to date ({month})" if partial else f"Most used model, latest month ({month})"
+
+
 def summary_table(inp: ReportInputs, h: dict[str, Any]) -> pd.DataFrame:
     fr = inp.forecast
     rows = [
@@ -173,6 +237,9 @@ def summary_table(inp: ReportInputs, h: dict[str, Any]) -> pd.DataFrame:
         ("Latest complete month net spend", fmt_usd(h["latest_net"])),
         ("Month-over-month change (USD)", fmt_usd(h["mom_usd"])),
         ("Month-over-month change (%)", fmt_pct(h["mom_pct"], signed=True)),
+        (_top_model_label(h["top_model_current"], h["top_model_current_is_partial"]),
+         model_sentence(h["top_model_current"], h["top_model_current_is_partial"])),
+        (f"Most used model, latest complete month ({h['latest_month'] or 'n/a'})", model_sentence(h["top_model_complete"])),
         ("Forecast method", fr.params.get("method", "none")),
         ("What drove the latest change", h["driver_sentence"]),
         (f"Net cost per user, median / P90 ({h['user_cost_month'] or 'n/a'})",
@@ -186,5 +253,8 @@ def summary_table(inp: ReportInputs, h: dict[str, Any]) -> pd.DataFrame:
          fmt_usd(h["substitution_annual"])),
         ("Unallocated net spend (Director)", fmt_usd(h["unallocated_net"])),
         ("Unallocated share of net spend", fmt_pct(h["unallocated_share"])),
+        (f"Unallocated net spend, latest complete month ({h['unallocated_month'] or 'n/a'})",
+         f"{fmt_usd(h['unallocated_month_net'])} ({fmt_pct(h['unallocated_month_share'])} of that month)"
+         if h["unallocated_month"] else "n/a"),
     ]
     return pd.DataFrame(rows, columns=["metric", "value"])

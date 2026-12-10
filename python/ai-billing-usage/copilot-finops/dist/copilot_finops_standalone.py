@@ -2758,8 +2758,67 @@ def headline(inp: ReportInputs) -> dict[str, Any]:
         "unallocated_users": int(usage.loc[un_mask, "username"].nunique()),
         "unallocated_cost_centers": int(usage.loc[un_mask, "cost_center_name"].nunique()),
         "partial_months": list(org.loc[~org["complete_month"], "month"]),
+        **model_headline(inp),
+        **unallocated_monthly_headline(inp, latest["month"] if latest is not None else None),
         **unit_headline(inp),
     }
+
+
+def _top_model(by_model: pd.DataFrame, month: str | None, blank: str) -> dict[str, Any] | None:
+    """Model with the most AI credits in month, ignoring rows with no model (seats and other SKUs)."""
+    if month is None:
+        return None
+    rows = by_model[(by_model["month"] == month) & (by_model["model"] != blank) & (by_model["credits"] > 0)]
+    if rows.empty:
+        return None
+    top = rows.sort_values(["credits", "net_cost"], ascending=False).iloc[0]
+    month_credits = float(rows["credits"].sum())
+    return {
+        "month": month,
+        "model": str(top["model"]),
+        "credits": float(top["credits"]),
+        "net": float(top["net_cost"]),
+        "credit_share": float(top["credits"]) / month_credits if month_credits else np.nan,
+    }
+
+
+def model_headline(inp: ReportInputs) -> dict[str, Any]:
+    """Most used model (by AI credits) for the latest month in the data and the latest complete month.
+
+    The latest month in the data is month to date when it is a partial month.
+    """
+    by_model = inp.showback["by_model"]
+    blank = inp.cfg["labels"]["blank"]
+    months = sorted(by_model["month"].unique())
+    complete = sorted(by_model.loc[by_model["complete_month"], "month"].unique())
+    current = months[-1] if months else None
+    return {
+        "top_model_current": _top_model(by_model, current, blank),
+        "top_model_current_is_partial": bool(current is not None and current not in complete),
+        "top_model_complete": _top_model(by_model, complete[-1] if complete else None, blank),
+    }
+
+
+def unallocated_monthly_headline(inp: ReportInputs, month: str | None) -> dict[str, Any]:
+    """Net spend with Director Unallocated in the latest complete month."""
+    if month is None:
+        return {"unallocated_month": None, "unallocated_month_net": None, "unallocated_month_share": None}
+    sd = inp.showback["showback_director"]
+    unalloc = inp.cfg["labels"]["unallocated"]
+    month_rows = sd[sd["month"] == month]
+    net = float(month_rows.loc[month_rows["director"] == unalloc, "net_cost"].sum())
+    total = float(month_rows["net_cost"].sum())
+    return {"unallocated_month": month, "unallocated_month_net": net,
+            "unallocated_month_share": net / total if total else np.nan}
+
+
+def model_sentence(m: dict[str, Any] | None, partial: bool = False) -> str:
+    """One line for a most used model entry, for example 'Model X: $2,400.00 net, 12,000 credits (41.0% of credits)'."""
+    if m is None:
+        return "n/a"
+    to_date = " to date" if partial else ""
+    return (f"{m['model']}: {fmt_usd(m['net'])} net{to_date}, {m['credits']:,.0f} credits "
+            f"({fmt_pct(m['credit_share'])} of AI credits)")
 
 
 def _latest_complete(df: pd.DataFrame) -> pd.Series | None:
@@ -2840,6 +2899,11 @@ def method_sentences(fr: ForecastResult) -> list[str]:
     return s
 
 
+def _top_model_label(m: dict[str, Any] | None, partial: bool) -> str:
+    month = m["month"] if m else "n/a"
+    return f"Most used model, month to date ({month})" if partial else f"Most used model, latest month ({month})"
+
+
 def summary_table(inp: ReportInputs, h: dict[str, Any]) -> pd.DataFrame:
     fr = inp.forecast
     rows = [
@@ -2855,6 +2919,9 @@ def summary_table(inp: ReportInputs, h: dict[str, Any]) -> pd.DataFrame:
         ("Latest complete month net spend", fmt_usd(h["latest_net"])),
         ("Month-over-month change (USD)", fmt_usd(h["mom_usd"])),
         ("Month-over-month change (%)", fmt_pct(h["mom_pct"], signed=True)),
+        (_top_model_label(h["top_model_current"], h["top_model_current_is_partial"]),
+         model_sentence(h["top_model_current"], h["top_model_current_is_partial"])),
+        (f"Most used model, latest complete month ({h['latest_month'] or 'n/a'})", model_sentence(h["top_model_complete"])),
         ("Forecast method", fr.params.get("method", "none")),
         ("What drove the latest change", h["driver_sentence"]),
         (f"Net cost per user, median / P90 ({h['user_cost_month'] or 'n/a'})",
@@ -2868,6 +2935,9 @@ def summary_table(inp: ReportInputs, h: dict[str, Any]) -> pd.DataFrame:
          fmt_usd(h["substitution_annual"])),
         ("Unallocated net spend (Director)", fmt_usd(h["unallocated_net"])),
         ("Unallocated share of net spend", fmt_pct(h["unallocated_share"])),
+        (f"Unallocated net spend, latest complete month ({h['unallocated_month'] or 'n/a'})",
+         f"{fmt_usd(h['unallocated_month_net'])} ({fmt_pct(h['unallocated_month_share'])} of that month)"
+         if h["unallocated_month"] else "n/a"),
     ]
     return pd.DataFrame(rows, columns=["metric", "value"])
 
@@ -3087,7 +3157,6 @@ CATEGORIES: list[tuple[str, str, str]] = [
     ("User", "username", "Users"),
     ("Model", "model", "Models"),
     ("SKU", "sku", "Models"),
-    ("Product", "product", "Models"),
     ("Repository", "repository", "Repos_Clients"),
     ("Workload (app_client_id)", "workload", "Repos_Clients"),
 ]
@@ -3295,10 +3364,11 @@ def page_summary(pdf: Pdf, h: dict[str, Any]) -> None:
                    "Usage cost only (net_amount); seat and license cost is not included.")
     y = 0.86
 
-    def line(text: str, size: float = 9.5, bold: bool = False, color: str = TEXT, width: int = 150) -> None:
+    def line(text: str, size: float = 9.5, bold: bool = False, color: str = TEXT, width: int = 150,
+             x: float = 0.04) -> None:
         nonlocal y
         for ln in _wrap_lines(text, width):
-            fig.text(0.04, y, ln, fontsize=size, weight="bold" if bold else "normal", color=color, va="top")
+            fig.text(x, y, ln, fontsize=size, weight="bold" if bold else "normal", color=color, va="top")
             y -= 0.022 if size < 11 else 0.03
 
     line("Total spend", 12, True)
@@ -3310,6 +3380,13 @@ def page_summary(pdf: Pdf, h: dict[str, Any]) -> None:
         line(f"Latest complete month {h['latest_month']}: {fmt_usd(h['latest_net'])}{mom}")
     if h["partial_months"]:
         line(f"Partial month(s) not counted as complete: {', '.join(h['partial_months'])}")
+    cur, comp = h["top_model_current"], h["top_model_complete"]
+    if cur is not None:
+        when = "month to date" if h["top_model_current_is_partial"] else "latest month"
+        line(f"Most used model, {when} ({cur['month']}): "
+             f"{model_sentence(cur, h['top_model_current_is_partial'])}.")
+    if comp is not None and (cur is None or comp["month"] != cur["month"]):
+        line(f"Most used model, latest complete month ({comp['month']}): {model_sentence(comp)}.")
     y -= 0.01
     line("Unit economics", 12, True)
     line(h["driver_sentence"])
@@ -3339,6 +3416,7 @@ def page_summary(pdf: Pdf, h: dict[str, Any]) -> None:
         t.loc[len(t)] = ["3-month total", fmt_usd(fr.org["lower_band"].sum()),
                          fmt_usd(fr.org["baseline_forecast"].sum()), fmt_usd(fr.org["upper_band"].sum()), ""]
         y = _draw_table(fig, 0.04, y, 0.6, t, row_h=0.03, font=8.5, first_col_width=0.2, bold_last=True) - 0.03
+    y_right = y
     line("Top 5 Directors by spend", 12, True)
     td = h["top5_directors"]
     t = pd.DataFrame({"Director": td["director"].map(_truncate), "Net spend": td["net_cost"].map(fmt_usd),
@@ -3348,9 +3426,13 @@ def page_summary(pdf: Pdf, h: dict[str, Any]) -> None:
     line(f"{fmt_usd(h['unallocated_net'])} ({fmt_pct(h['unallocated_share'])} of net spend) has Director Unallocated, "
          f"across {h['unallocated_users']} user(s) and {h['unallocated_cost_centers']} cost center(s). "
          "See the Data_Quality sheet for the lists.")
-    y -= 0.01
-    line("Standard usage interpretation", 12, True)
-    line(P85_INTERPRETATION, color=TEXT_2)
+    if h["unallocated_month"]:
+        line(f"In the latest complete month ({h['unallocated_month']}): {fmt_usd(h['unallocated_month_net'])} "
+             f"({fmt_pct(h['unallocated_month_share'])} of that month's net spend).")
+    # Right-hand column beside the Top 5 Directors table, so the page does not run into the footer.
+    y = y_right
+    line("Standard usage interpretation", 12, True, x=0.55)
+    line(P85_INTERPRETATION, color=TEXT_2, width=72, x=0.55)
     pdf.save(fig)
 
 
@@ -3696,6 +3778,64 @@ def page_category(pdf: Pdf, title: str, key: str, sheet: str, months: list[str],
     pdf.save(fig)
 
 
+def _mom_label(month: str, total: float, prior: float | None, partial: set[str]) -> str:
+    """Second label line over a product bar: MoM percent, MTD for a partial month, blank without a prior month."""
+    if month in partial:
+        return "MTD"
+    if prior is None:
+        return ""
+    if prior == 0:
+        return "new" if total else ""
+    return f"{(total - prior) / prior:+.1%}"
+
+
+def page_product_mom(pdf: Pdf, months: list[str], partial: set[str]) -> None:
+    """Month-over-month net spend by product, stacked, with the MoM change over each bar."""
+    usage = pdf.inp.usage
+    piv = _top_pivot(usage, "product", months)
+    n_members = usage["product"].nunique()
+    shown = f"top {TOP_K} plus Other" if n_members > TOP_K + 1 else f"all {n_members}"
+    # Prior month totals come from the full data, so the first month shown still gets a MoM change.
+    all_totals = usage.groupby("month")["net_amount"].sum()
+    totals = piv.sum(axis=0)
+    priors: list[float | None] = []
+    for m in months:
+        prev = (pd.Period(m, "M") - 1).strftime("%Y-%m")
+        priors.append(float(all_totals[prev]) if prev in all_totals.index else None)
+    note = (" The partial month is shown lighter and labelled MTD (month to date); it is not compared."
+            if partial & set(months) else "")
+    fig = pdf.page("Month-over-month net spend by product",
+                   f"{n_members} product(s); showing {shown}. Each bar is the month's total net spend, stacked by "
+                   f"product, with the change from the prior month above it.{note} Full detail on the Models sheet.")
+    ax = fig.add_axes([0.07, 0.47, 0.68, 0.38])
+    _style_axes(ax)
+    _stacked_bars(ax, piv, partial, _short_usd, label_totals=False)
+    for xi, (m, tot, prior) in enumerate(zip(months, totals, priors)):
+        mom = _mom_label(m, float(tot), prior, partial)
+        ax.annotate(_short_usd(float(tot)) + (f"\n{mom}" if mom else ""), (xi, float(tot)),
+                    textcoords="offset points", xytext=(0, 3), ha="center", va="bottom", fontsize=8, color=TEXT)
+    ax.set_ylim(0, max(float(totals.max()) * 1.22, 1e-9))
+    ax.yaxis.set_major_formatter(FuncFormatter(_usd_tick))
+    _legend_right(ax)
+
+    t = _money_table(piv, "Product")
+    mom_usd, mom_pct = [], []
+    for m, tot, prior in zip(months, totals, priors):
+        if m in partial:
+            mom_usd.append("MTD")
+            mom_pct.append("MTD")
+        elif prior is None:
+            mom_usd.append("")
+            mom_pct.append("")
+        else:
+            mom_usd.append(fmt_usd(float(tot) - prior))
+            mom_pct.append(fmt_pct((float(tot) - prior) / prior, signed=True) if prior else "")
+    t.loc[len(t)] = ["MoM change (USD)", *mom_usd, ""]
+    t.loc[len(t)] = ["MoM change (%)", *mom_pct, ""]
+    _draw_table(fig, 0.04, 0.39, 0.92, t)
+    pdf.save(fig)
+
+
 def page_tokens(pdf: Pdf, months: list[str], partial: set[str]) -> None:
     inp = pdf.inp
     tk = inp.tokenomics["tokenomics_model_month"]
@@ -3847,6 +3987,7 @@ def _write_pages(path: Path, inp: ReportInputs, h: dict[str, Any], months: list[
     method += [("This run" if i == 0 else "", s) for i, s in enumerate(method_sentences(inp.forecast))]
     pages: list[tuple[str, Callable[..., None], tuple[Any, ...]]] = [
         ("Summary", page_summary, (h,)),
+        ("Month-over-month net spend by product", page_product_mom, (months, partial)),
         ("Monthly net spend and forecast", page_org_forecast, ()),
         ("Forecast by Director", page_director_forecast, ()),
         ("What drove the change in net spend", page_spend_drivers, (h, months)),
