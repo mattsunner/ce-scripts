@@ -32,7 +32,11 @@ python copilot_finops.py --input usage.csv [--mapping mapping.csv] [--config con
 
 | Argument | Required | Description |
 |---|---|---|
-| `--input` | yes | CSV export of the GitHub Copilot AI usage report |
+| `--source` | no | `csv` (default) reads `--input`. `api` pulls the exports from the GitHub REST API |
+| `--input` | with `--source csv` | CSV export of the GitHub Copilot AI usage report |
+| `--enterprise` | with `--source api` | Enterprise slug. Default `api.enterprise` in config |
+| `--start`, `--end` | no | API date window. Default `data_start_date` to the as-of date |
+| `--refresh` | no | API only: request new exports instead of using the cache |
 | `--mapping` | no | Organizational mapping file (see below) |
 | `--config` | no | YAML config. Missing keys use the defaults in `finops/config.py` |
 | `--as-of` | no | Decides which months are complete. Default is today |
@@ -51,6 +55,58 @@ Run the tests:
 ```bash
 python -m pytest
 ```
+
+### Pulling usage from the GitHub REST API
+
+```bash
+export GITHUB_TOKEN=...   # classic PAT of an enterprise owner or billing manager
+python copilot_finops.py --source api --enterprise my-enterprise --mapping mapping.csv
+```
+
+The API source uses the enterprise usage report exports
+(`/enterprises/{enterprise}/settings/billing/reports`). It does not use the
+organization billing usage endpoints, which are summarized and have no username.
+
+1. GitHub rejects `detailed` exports longer than 31 days, so the window is split
+   into calendar months (`api.max_days_per_export`). For each report type in
+   `api.report_types` (default `detailed` and `ai_credit`) and each month it
+   reuses the cached download, else a completed export with the same window
+   or still in progress in the export list (exports are kept 31 days), else
+   requests a new one. GitHub allows one export in progress per enterprise, so
+   exports run one after another; if someone else's export is running, the
+   script waits for it. Each month is cached when it downloads, so rerunning
+   after an error resumes where it stopped. `--refresh` always requests new
+   exports.
+2. It polls each export (10s backoff doubling to 60s, `api.poll_timeout_s`,
+   default 30 minutes per export), retries 429 and 5xx up to 3 times honoring Retry-After,
+   and downloads every file. Plain CSV, gzip and zip are detected by content.
+3. Each export is mapped onto the input columns: headers are snake_cased, then
+   `api.aliases` maps known GitHub header variants (add entries there when
+   GitHub renames a column). Unmapped columns are logged and listed on the
+   Data_Quality sheet; missing columns are added blank. Dates in ISO, ISO with
+   time zone, or M/D/YYYY become YYYY-MM-DD in UTC.
+4. AI consumption rows (SKU containing `ai_credit` or `premium_request`, so both
+   `copilot_ai_credit` and `Copilot AI Credits`) come from the `ai_credit`
+   export only; every other row comes from `detailed`. Nothing is counted twice.
+5. The combined rows are written to `input_data.csv` next to the report and the
+   report runs on that file exactly as it would on a CSV export.
+
+Raw downloads are cached in `cache/<report_type>_<start>_<end>/` (one folder per month; `api.cache_dir`,
+git-ignored). A cached run needs no token. The token is read from `GITHUB_TOKEN`
+only, is sent only to the API host (never to download storage hosts), and is
+never logged or written to disk. GHE.com: set `api.base_url` to
+`https://api.SUBDOMAIN.ghe.com`.
+
+On a corporate network that inspects HTTPS (for example Zscaler), Python may
+fail with `CERTIFICATE_VERIFY_FAILED` because the company root certificate is
+not in its trust store. Either install `truststore` (`python -m pip install
+truststore`), which makes Python use the Windows or macOS certificate store, or
+pass the company root certificate as a PEM file with `--ca-bundle root.pem`
+(or `api.ca_bundle` in config, or `SSL_CERT_FILE`). Verification is never
+turned off.
+
+Note that the `detailed` export covers every metered SKU (Copilot seats, GHAS,
+Actions, Codespaces), so API runs report on more than Copilot AI usage.
 
 ### Single-file version for client machines
 
@@ -78,7 +134,7 @@ produces the same tables as the package when run alone in an empty folder.
 
 ### Outputs
 
-Two files are written to `./output/<run_date>/`, where run_date is the date the tool runs:
+Two files are written to `./output/<run_date>/`, where run_date is the date the tool runs. API runs also write `input_data.csv`, the combined rows the report was built from:
 
 | File | Contents |
 |---|---|
@@ -100,6 +156,13 @@ PDF pages:
 11. Spend concentration by month (top users share, top repositories share).
 12. Data quality checks and rows by month.
 13. Forecast method for this run, and the assumptions.
+
+The Data_Quality sheet ends with the data source tables: the source used (api
+or csv), report types, export ids and created_at; rows per source; rows with a
+blank username by month; for API runs, monthly AI net_amount in the detailed vs
+ai_credit export with the difference (months over `api.reconcile_tolerance_usd`,
+default $1, are flagged and logged as warnings), input columns the exports
+lacked, unmapped export columns, and date values that could not be parsed.
 
 Partial months are labeled on every chart and shown lighter in stacked bars.
 The PDF covers the most recent 12 months (`pdf.max_months`); the workbook has everything.
@@ -124,7 +187,8 @@ input column, then `Unallocated`.
 | Path | Purpose |
 |---|---|
 | `copilot_finops.py` | CLI entry point. Its docstring holds the assumptions |
-| `finops/loaders.py` | `DataSource` interface, `CsvSource`, `ApiSource` stub, mapping loader |
+| `finops/loaders.py` | `DataSource` interface, `CsvSource`, mapping loader |
+| `finops/github_usage.py` | GitHub REST API source: export client, polling, downloads, cache, header aliases, AI SKU split, reconciliation |
 | `finops/normalize.py` | Headers, typing, date guard, org mapping, rate efficiency, overage exposure |
 | `finops/showback.py` | Monthly showback tables |
 | `finops/tokenomics.py` | Token economics by model and spend concentration |
@@ -262,7 +326,6 @@ the `copilot_finops.py` docstring and on the Assumptions sheet.
 
 Not built in this pass:
 
-- `ApiSource` implementation against the GitHub REST API (stub in `finops/loaders.py`).
 - Seat roster input with license cost allocation and idle seat flags at 30 and 60 days.
 - Adoption metrics.
 - PR and commit data for cost per merged PR.

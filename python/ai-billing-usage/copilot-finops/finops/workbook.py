@@ -13,6 +13,17 @@ from .assumptions import P85_INTERPRETATION, assumptions_table
 from .readout import ReportInputs, method_sentences, summary_table
 from .unit_economics import DRIVER_METHOD
 
+# Loader tables added below the existing Data_Quality tables, in this order.
+SOURCE_TABLES: list[tuple[str, str]] = [
+    ("dq_source", "Data source"),
+    ("dq_source_exports", "API exports used (one per report type and month)"),
+    ("dq_rows_by_source", "Rows by source"),
+    ("dq_blank_username_by_month", "Rows with blank username by month"),
+    ("dq_ai_reconciliation", "AI consumption net_amount by month: detailed vs ai_credit export"),
+    ("dq_source_columns_added_blank", "Input columns missing from the source export (added blank)"),
+    ("dq_source_unmapped_columns", "Source columns not mapped to any input column (not used)"),
+    ("dq_source_date_parse_failures", "Source date values that could not be parsed"),
+]
 CURRENCY_FMT = '"$"#,##0.00'
 INT_FMT = "#,##0"
 PCT_FMT = "0.0%"
@@ -156,5 +167,6 @@ def write_excel(inp: ReportInputs, path: Path, h: dict[str, Any]) -> None:
             ("Director mapping source", dq["dq_director_mapping_source"]),
             ("Unmapped users", dq["dq_unmapped_users"]),
             ("Unmapped cost centers", dq["dq_unmapped_cost_centers"]),
+            *[(title, dq[key]) for key, title in SOURCE_TABLES if key in dq],
         ])
         _write_tables(writer, "Assumptions", [("Assumptions", assumptions_table(inp.cfg))])

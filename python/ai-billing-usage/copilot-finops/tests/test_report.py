@@ -16,7 +16,7 @@ from openpyxl import load_workbook
 from conftest import ROOT
 from finops.assumptions import ASSUMPTIONS, P85_INTERPRETATION
 from finops.config import load_config
-from finops.loaders import ApiSource, CsvSource
+from finops.loaders import CsvSource
 from finops.pipeline import run_pipeline
 from finops.visuals import CATEGORIES
 from finops.synthetic import write_usage_csv
@@ -98,9 +98,12 @@ def test_cli_rejects_missing_input(tmp_path):
     assert copilot_finops.main(["--input", str(tmp_path / "nope.csv"), "--log-level", "ERROR"]) == 2
 
 
-def test_api_source_is_a_stub():
-    with pytest.raises(NotImplementedError):
-        ApiSource("example-org").load()
+def test_cli_csv_source_needs_input(tmp_path):
+    assert copilot_finops.main(["--source", "csv", "--log-level", "ERROR"]) == 2
+
+
+def test_cli_api_source_needs_enterprise(tmp_path):
+    assert copilot_finops.main(["--source", "api", "--output-dir", str(tmp_path), "--log-level", "ERROR"]) == 2
 
 
 # ---------------------------------------------------------------- documentation

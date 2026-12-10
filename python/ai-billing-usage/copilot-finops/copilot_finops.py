@@ -7,10 +7,24 @@ GitHub Copilot AI usage report.
 Usage:
     python copilot_finops.py --input usage.csv [--mapping mapping.csv]
         [--config config.yaml] [--as-of YYYY-MM-DD] [--output-dir output]
+    python copilot_finops.py --source api --enterprise SLUG [--start YYYY-MM-DD]
+        [--end YYYY-MM-DD] [--refresh] [--mapping mapping.csv] [...]
 
 Outputs are written to <output-dir>/<run_date>/: copilot_finops_report.xlsx
 (every table) and copilot_finops_report.pdf (summary readout, unit economics
 and monthly visuals for every category).
+
+Data sources:
+    --source csv (default) reads the CSV given with --input.
+    --source api pulls the enterprise usage report exports (detailed and
+    ai_credit) from the GitHub REST API, takes AI consumption rows from
+    ai_credit and every other row from detailed, writes the combined rows to
+    input_data.csv next to the outputs, and runs the same report on that file.
+    The token is read from the GITHUB_TOKEN environment variable (classic PAT
+    of an enterprise owner or billing manager). For testing, the GITHUB_TOKEN
+    variable near the top of this script can hold it instead. Raw downloads are cached under api.cache_dir; --refresh
+    requests new exports. --start defaults to data_start_date and --end to the
+    as-of date.
 
 Standard usage interpretation:
     Standard usage is each user's daily spend capped at their own 85th
@@ -123,6 +137,15 @@ import sys
 from datetime import date
 from pathlib import Path
 
+# ---------------------------------------------------------------------------
+# TESTING ONLY: paste a token between the quotes to run --source api without
+# setting the GITHUB_TOKEN environment variable. When filled in it is used
+# instead of the environment variable, and a warning is logged (the token
+# itself is never logged or written out). Set it back to "" after testing and
+# never share, copy to a client, or commit the script with a token in it.
+GITHUB_TOKEN = ""
+# ---------------------------------------------------------------------------
+
 # Check third-party packages before importing them so a fresh machine gets a
 # clear install command instead of a traceback. PyYAML is only needed for --config.
 _REQUIRED = {"pandas": "pandas", "numpy": "numpy", "matplotlib": "matplotlib", "openpyxl": "openpyxl"}
@@ -141,14 +164,25 @@ if _missing:
     sys.exit(3)
 
 from finops.config import load_config
+from finops.github_usage import ApiExportSource, GitHubApiError, fetch_usage
 from finops.loaders import CsvSource
 from finops.pipeline import run_pipeline
+
+INPUT_DATA_NAME = "input_data.csv"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command-line arguments."""
     p = argparse.ArgumentParser(description="GitHub Copilot FinOps and tokenomics report")
-    p.add_argument("--input", required=True, help="CSV export of the Copilot AI usage report")
+    p.add_argument("--source", choices=["csv", "api"], default="csv",
+                   help="csv: read --input (default). api: pull enterprise usage exports from the GitHub REST API")
+    p.add_argument("--input", help="CSV export of the Copilot AI usage report (required for --source csv)")
+    p.add_argument("--enterprise", help="Enterprise slug for --source api (default api.enterprise in config)")
+    p.add_argument("--start", help="First usage date for --source api, YYYY-MM-DD (default data_start_date)")
+    p.add_argument("--end", help="Last usage date for --source api, YYYY-MM-DD (default the as-of date)")
+    p.add_argument("--refresh", action="store_true", help="--source api: request new exports instead of the cache")
+    p.add_argument("--ca-bundle", help="--source api: PEM file with your company's root certificate, for networks "
+                   "that re-sign HTTPS (CERTIFICATE_VERIFY_FAILED)")
     p.add_argument("--mapping", help="Optional mapping.csv (username or cost_center_name to org fields)")
     p.add_argument("--config", help="Optional config.yaml; defaults are used for missing keys")
     p.add_argument("--as-of", help="As-of date YYYY-MM-DD (default today); decides which months are complete")
@@ -168,8 +202,23 @@ def main(argv: list[str] | None = None) -> int:
         as_of = date.fromisoformat(args.as_of) if args.as_of else date.today()
         base = Path(args.output_dir or cfg["output_dir"])
         out_dir = base / date.today().isoformat()
-        result = run_pipeline(CsvSource(args.input), cfg, as_of, out_dir, args.mapping)
-    except (FileNotFoundError, ValueError) as exc:
+        if args.source == "api":
+            start = date.fromisoformat(args.start).isoformat() if args.start else str(cfg["data_start_date"])
+            end = date.fromisoformat(args.end).isoformat() if args.end else as_of.isoformat()
+            if args.ca_bundle:
+                cfg["api"]["ca_bundle"] = args.ca_bundle
+            pull = fetch_usage(cfg, args.enterprise, start, end, refresh=args.refresh, token=GITHUB_TOKEN or None)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            input_csv = out_dir / INPUT_DATA_NAME
+            pull.frame.to_csv(input_csv, index=False)
+            log.info("Wrote %d combined API rows to %s", len(pull.frame), input_csv)
+            source = ApiExportSource(input_csv, pull.label)
+            result = run_pipeline(source, cfg, as_of, out_dir, args.mapping, source_quality=pull.quality)
+        else:
+            if not args.input:
+                raise ValueError("--input is required with --source csv")
+            result = run_pipeline(CsvSource(args.input), cfg, as_of, out_dir, args.mapping)
+    except (FileNotFoundError, ValueError, GitHubApiError) as exc:
         log.error("%s", exc)
         return 2
     log.info("Report written to %s", result.paths["xlsx"].parent)

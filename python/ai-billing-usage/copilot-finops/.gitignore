@@ -3,3 +3,5 @@ output/
 __pycache__/
 .pytest_cache/
 sample/
+# Raw GitHub API export downloads (--source api)
+cache/

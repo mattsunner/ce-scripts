@@ -11,7 +11,8 @@ from typing import Any
 import pandas as pd
 
 from .forecast import ForecastResult, complete_months, run_forecast
-from .loaders import DataSource, load_mapping
+from .github_usage import csv_source_quality
+from .loaders import CsvSource, DataSource, load_mapping
 from .normalize import NormalizeResult, normalize
 from .quality import build_quality
 from .readout import ReportInputs
@@ -42,9 +43,16 @@ def run_pipeline(
     as_of: date,
     out_dir: Path | None,
     mapping_path: str | Path | None = None,
+    source_quality: dict[str, pd.DataFrame] | None = None,
 ) -> PipelineResult:
-    """Run every step. When out_dir is None nothing is written."""
+    """Run every step. When out_dir is None nothing is written.
+
+    source_quality holds the loader's Data_Quality tables (data source, rows by
+    source, reconciliation). A CSV source gets its own when none are given.
+    """
     raw = source.load()
+    if source_quality is None:
+        source_quality = csv_source_quality(source, len(raw)) if isinstance(source, CsvSource) else {}
     mapping = load_mapping(mapping_path)
     if mapping is None:
         log.info("No mapping file given. Using input Department, Cost_Center_Clean and Director columns.")
@@ -56,7 +64,7 @@ def run_pipeline(
     showback = build_showback(df, comp, cfg)
     tokens = build_tokenomics(df, cfg)
     unit = build_unit_economics(df, comp, cfg)
-    quality = build_quality(df, norm.stats, norm.excluded, cfg)
+    quality = build_quality(df, norm.stats, norm.excluded, cfg, source_quality)
     fc = run_forecast(df, as_of, cfg)
     for note in fc.notes:
         log.warning(note)

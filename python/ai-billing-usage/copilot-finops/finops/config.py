@@ -58,6 +58,36 @@ DEFAULTS: dict[str, Any] = {
         ]
     },
     "labels": {"unallocated": "Unallocated", "blank": "(none)", "unknown_user": "(unknown)"},
+    "api": {
+        "base_url": "https://api.github.com",
+        "api_version": "2026-03-10",
+        "enterprise": None,
+        "report_types": ["detailed", "ai_credit"],
+        "poll_timeout_s": 1800,
+        "max_days_per_export": 31,
+        "cache_dir": "cache",
+        "ca_bundle": None,
+        "reconcile_tolerance_usd": 1.0,
+        "aliases": {
+            "usage_at": "date",
+            "usage_date": "date",
+            "user": "username",
+            "login": "username",
+            "user_name": "username",
+            "user_login": "username",
+            "repository_name": "repository",
+            "organization_name": "organization",
+            "cost_center": "cost_center_name",
+            "price_per_unit": "applied_cost_per_quantity",
+            "unit_price": "applied_cost_per_quantity",
+            "input_tokens": "input",
+            "output_tokens": "output",
+            "image_input_tokens": "image_input",
+            "image_output_tokens": "image_output",
+            "cache_read_tokens": "cache_read",
+            "cache_write_tokens": "cache_write",
+        },
+    },
     "app_client_labels": {},
 }
 
@@ -113,6 +143,19 @@ def _validate(cfg: dict[str, Any]) -> None:
         raise ValueError("forecast.spike_ratio_basis must be 'baseline' or 'total'")
     if cfg["metrics"]["overage_exposure"]["method"] not in ("chronological", "proportional"):
         raise ValueError("metrics.overage_exposure.method must be 'chronological' or 'proportional'")
+    api = cfg["api"]
+    allowed = ("detailed", "ai_credit")
+    if not api["report_types"] or any(t not in allowed for t in api["report_types"]):
+        raise ValueError(
+            "api.report_types must be a non-empty list of: detailed, ai_credit. summarized has no usernames and "
+            "premium_request is covered by ai_credit, so neither can feed per-user showback."
+        )
+    if not 1 <= int(api["max_days_per_export"]) <= 31:
+        raise ValueError("api.max_days_per_export must be between 1 and 31 (GitHub rejects longer detailed exports)")
+    if float(api["poll_timeout_s"]) <= 0:
+        raise ValueError("api.poll_timeout_s must be > 0")
+    if not isinstance(api.get("aliases") or {}, dict):
+        raise ValueError("api.aliases must be a mapping of GitHub header to input column")
     ue = cfg["unit_economics"]
     if not isinstance(ue.get("substitutions") or {}, dict):
         raise ValueError("unit_economics.substitutions must be a mapping of model to cheaper model")

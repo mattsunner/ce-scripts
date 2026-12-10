@@ -1,8 +1,8 @@
 """Data sources for GitHub Copilot usage data and the optional organizational mapping.
 
-All usage loading goes through the DataSource interface so the CSV export used
-today can be swapped for the GitHub REST API later without touching the rest
-of the pipeline.
+All usage loading goes through the DataSource interface. The GitHub REST API
+source lives in github_usage.py; it saves its combined rows as a CSV and reads
+them back through CsvSource, so the rest of the pipeline sees one input shape.
 """
 
 from __future__ import annotations
@@ -44,34 +44,6 @@ class CsvSource(DataSource):
 
     def describe(self) -> str:
         return f"CSV export: {self.path.name}"
-
-
-class ApiSource(DataSource):
-    """Usage rows from the GitHub REST API. Not implemented yet.
-
-    TODO: Implement against the GitHub billing usage REST API for the
-    organization. Expected shape of the work:
-      1. Authenticate with a token that has org billing read access
-         (read from an environment variable, never from config files).
-      2. Page through usage items for the requested date range.
-      3. Map API field names onto the CSV export columns listed in the README
-         so normalize.py can consume the result unchanged.
-      4. Add retry with backoff for rate limiting.
-    No network calls are made by this class today.
-    """
-
-    def __init__(self, organization: str, start_date: str | None = None, end_date: str | None = None) -> None:
-        self.organization = organization
-        self.start_date = start_date
-        self.end_date = end_date
-
-    def load(self) -> pd.DataFrame:
-        raise NotImplementedError(
-            "ApiSource is a stub. Use CsvSource until the GitHub REST API loader is built."
-        )
-
-    def describe(self) -> str:
-        return f"GitHub REST API (not implemented): {self.organization}"
 
 
 def load_mapping(path: str | Path | None) -> pd.DataFrame | None:

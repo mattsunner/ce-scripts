@@ -82,6 +82,57 @@ labels:
   blank: "(none)"
   unknown_user: "(unknown)"
 
+# GitHub REST API source (--source api). The token is read from the
+# GITHUB_TOKEN environment variable only; never put it in this file.
+api:
+  # https://api.github.com, or https://api.SUBDOMAIN.ghe.com for GHE.com.
+  base_url: "https://api.github.com"
+  api_version: "2026-03-10"
+  # Enterprise slug. --enterprise overrides it.
+  enterprise: null
+  # detailed: every metered SKU. ai_credit: Copilot consumption with model,
+  # token and quota columns. AI rows come from ai_credit, the rest from detailed.
+  report_types: [detailed, ai_credit]
+  # Give up waiting for any one export after this many seconds. Exports run one
+  # at a time (GitHub allows one in progress per enterprise) and each finished
+  # month is cached, so rerunning after a timeout resumes where it stopped.
+  poll_timeout_s: 1800
+  # GitHub rejects detailed exports longer than 31 days, so the window is
+  # split into calendar months (and further if this is lower than 31).
+  max_days_per_export: 31
+  # Raw downloads are cached here, one folder per report type and window.
+  cache_dir: "cache"
+  # PEM file with your company's root certificate, for networks where a proxy
+  # re-signs HTTPS (CERTIFICATE_VERIFY_FAILED). Added to the default trust
+  # store. null also checks SSL_CERT_FILE, then the OS store if the optional
+  # truststore package is installed. Verification is never turned off.
+  ca_bundle: null
+  # Months where AI net_amount differs between the two exports by more than
+  # this are flagged on the Data_Quality sheet.
+  reconcile_tolerance_usd: 1.0
+  # GitHub header variant -> input column. Headers are snake_cased first, so
+  # "Usage At" and "usageAt" both match usage_at. Any <token column>_tokens
+  # header also maps to that token column. Add entries here when GitHub
+  # renames a column; no code change is needed.
+  aliases:
+    usage_at: date
+    usage_date: date
+    user: username
+    login: username
+    user_name: username
+    user_login: username
+    repository_name: repository
+    organization_name: organization
+    cost_center: cost_center_name
+    price_per_unit: applied_cost_per_quantity
+    unit_price: applied_cost_per_quantity
+    input_tokens: input
+    output_tokens: output
+    image_input_tokens: image_input
+    image_output_tokens: image_output
+    cache_read_tokens: cache_read
+    cache_write_tokens: cache_write
+
 # Optional readable workload labels for app_client_id values, for example
 #   "Iv1.abc123": "IDE chat"
 # Unlisted IDs are shown as their raw value.

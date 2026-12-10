@@ -85,8 +85,19 @@ def unmapped(df: pd.DataFrame, cfg: dict[str, Any]) -> tuple[pd.DataFrame, pd.Da
     return users, ccs
 
 
-def build_quality(df: pd.DataFrame, stats: dict[str, Any], excluded: pd.DataFrame, cfg: dict[str, Any]) -> dict[str, pd.DataFrame]:
-    """Build the Data_Quality tables and a checks summary."""
+def blank_usernames(df: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
+    """Rows with a blank username, by month."""
+    blank = df["username"] == cfg["labels"]["unknown_user"]
+    out = (df.assign(_blank=blank).groupby("month", as_index=False)
+           .agg(rows=("_blank", "size"), blank_username_rows=("_blank", "sum")))
+    out["blank_username_rows"] = out["blank_username_rows"].astype(int)
+    out["blank_username_share"] = out["blank_username_rows"] / out["rows"]
+    return out.sort_values("month").reset_index(drop=True)
+
+
+def build_quality(df: pd.DataFrame, stats: dict[str, Any], excluded: pd.DataFrame, cfg: dict[str, Any],
+                  source_quality: dict[str, pd.DataFrame] | None = None) -> dict[str, pd.DataFrame]:
+    """Build the Data_Quality tables and a checks summary, plus the loader's source tables."""
     unalloc = cfg["labels"]["unallocated"]
     dup_rows, dup_extra, dup_groups = duplicates(df)
     users_un, cc_un = unmapped(df, cfg)
@@ -136,4 +147,6 @@ def build_quality(df: pd.DataFrame, stats: dict[str, Any], excluded: pd.DataFram
         "dq_director_mapping_source": mapping_sources,
         "dq_unmapped_users": users_un,
         "dq_unmapped_cost_centers": cc_un,
+        **(source_quality or {}),
+        "dq_blank_username_by_month": blank_usernames(df, cfg),
     }

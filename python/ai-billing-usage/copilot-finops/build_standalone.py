@@ -30,7 +30,7 @@ OUT = ROOT / "dist" / "copilot_finops_standalone.py"
 
 # Dependency order: each module only uses names from modules listed before it.
 MODULES = [
-    "config", "normalize", "loaders", "assumptions", "showback", "tokenomics",
+    "config", "normalize", "loaders", "github_usage", "assumptions", "showback", "tokenomics",
     "unit_economics", "forecast", "quality", "readout", "workbook", "visuals", "report", "pipeline",
 ]
 
